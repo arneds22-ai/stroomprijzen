@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stroomprijzen</title>
+<style>
+:root{--bg:#0e1726;--fg:#f2efe8;--dim:#8d9bb0;--line:#2a3a54}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--fg);font-family:"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden}
+main{height:100%;display:flex;flex-direction:column;padding:18px 28px 8px}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}
+.now b{display:block;font-size:92px;font-weight:600;line-height:1;letter-spacing:-2px}
+.now span{display:block;color:var(--dim);font-size:20px;margin-top:6px}
+.range{display:flex;gap:40px;font-size:19px;color:var(--dim)}
+.range strong{display:block;color:var(--fg);font-size:30px;font-weight:600;margin-top:2px}
+#chart{flex:1;min-height:0;margin-top:8px}
+svg{width:100%;height:100%;display:block}
+#err{color:#ffb4a2;font-size:18px;padding:4px 0}
+footer{color:var(--dim);font-size:13px;padding-top:2px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="now"><b id="now">–</b><span id="slot">Prijzen laden…</span></div>
+    <div class="range">
+      <div>Laagste straks<strong id="lo">–</strong></div>
+      <div>Hoogste straks<strong id="hi">–</strong></div>
+    </div>
+  </header>
+  <div id="chart"></div>
+  <p id="err" hidden></p>
+  <footer>Prijs per kWh incl. 6% btw en netkosten. Marktprijzen: energy-charts.info (CC BY 4.0)</footer>
+</main>
+<script>
+// Formule TotalEnergies myDynamic, Fluvius Midden-Vlaanderen: marktprijs(€/kWh) * A + B
+// Zelfde als in Homey: Basisprijs * 1,0929 + 0,1460. Andere netbeheerder? Pas B aan.
+var A = 1.0929, B = 0.1460, Z = 'Europe/Brussels';
+var rows = [];
+function $(id){ return document.getElementById(id); }
+function hm(t){ return new Date(t).toLocaleTimeString('nl-BE',{timeZone:Z,hour:'2-digit',minute:'2-digit',hour12:false}); }
+function day(t){ return new Intl.DateTimeFormat('sv-SE',{timeZone:Z}).format(t); }
+function eur(v){ return '€ ' + v.toFixed(2).replace('.',','); }
+
+async function load(){
+  // Prijzen meegegeven in de URL door HomeyScript: #t=<start unix>&s=<stap sec>&p=<prijzen in 1/10000 euro, komma-gescheiden>
+  var h = location.hash.slice(1);
+  if (h.indexOf('p=') > -1){
+    var q = {};
+    h.split('&').forEach(function(x){ var kv = x.split('='); q[kv[0]] = kv[1]; });
+    var t0 = +q.t, st = +q.s;
+    rows = q.p.split(',').map(function(v, i){ return {t: (t0 + i * st) * 1000, p: v / 10000}; });
+    if (rows.length) return;
+  }
+  var now = Date.now(), s = day(now), e = day(now + 864e5), d = null;
+  var src = 'https://api.energy-charts.info/price?bzn=BE&start=' + s + '&end=' + e;
+  var tries = [
+    ['direct', src],
+    ['proxy1', 'https://corsproxy.io/?url=' + encodeURIComponent(src)],
+    ['proxy2', 'https://api.allorigins.win/raw?url=' + encodeURIComponent(src)]
+  ], log = [];
+  for (var k = 0; k < tries.length && !d; k++){
+    try{
+      var r = await fetch(tries[k][1]);
+      if (!r.ok){ log.push(tries[k][0] + ': HTTP ' + r.status); continue; }
+      var j = await r.json();
+      if (j.price && j.unix_seconds) d = j;
+      else log.push(tries[k][0] + ': velden ' + Object.keys(j).join(','));
+    }catch(x){ log.push(tries[k][0] + ': ' + x.message); }
+  }
+  if (!d) throw new Error(log.join(' | '));
+  rows = [];
+  for (var i = 0; i < d.unix_seconds.length; i++){
+    if (d.price[i] == null) continue;
+    rows.push({t: d.unix_seconds[i] * 1000, p: d.price[i] / 1000 * A + B});
+  }
+  if (!rows.length) throw new Error('lege lijst');
+}
+
+function draw(){
+  if (!rows.length) return;
+  var now = Date.now(), n = rows.length;
+  var step = n > 1 ? rows[1].t - rows[0].t : 9e5;
+  var cur = 0;
+  for (var i = 0; i < n; i++) if (rows[i].t <= now) cur = i;
+  var ps = rows.map(function(r){ return r.p; });
+  var lo = Math.min.apply(null, ps), hi = Math.max.apply(null, ps);
+  var mn = Math.min(0, lo), span = (hi - mn) || 1;
+  var bw = 1000 / n, top = 30, base = 350, h = base - top;
+  function y(p){ return base - (p - mn) / span * h; }
+  var out = '';
+  rows.forEach(function(r, i){
+    var c = (r.p - lo) / ((hi - lo) || 1);
+    var fill = i === cur ? '#ffffff' : 'hsl(' + Math.round(200 - 165 * c) + ' 70% 58%)';
+    var y0 = y(Math.max(r.p, 0)), y1 = y(Math.min(r.p, 0));
+    out += '<rect x="' + (i * bw + 0.4).toFixed(2) + '" y="' + y0.toFixed(1) + '" width="' + Math.max(1, bw - 0.8).toFixed(2) +
+      '" height="' + Math.max(1.5, y1 - y0).toFixed(1) + '" fill="' + fill + '"' + (i < cur ? ' opacity=".35"' : '') + '/>';
+    var t = hm(r.t);
+    if (t.slice(3) === '00' && parseInt(t, 10) % 3 === 0)
+      out += '<text x="' + (i * bw).toFixed(1) + '" y="378" fill="#8d9bb0" font-size="15" text-anchor="middle">' + t + '</text>';
+    if (i > 0 && day(r.t) !== day(rows[i - 1].t))
+      out += '<line x1="' + (i * bw) + '" x2="' + (i * bw) + '" y1="4" y2="' + base + '" stroke="#2a3a54" stroke-width="1.5"/>' +
+        '<text x="' + (i * bw + 8) + '" y="20" fill="#8d9bb0" font-size="16">morgen</text>';
+  });
+  out = '<text x="4" y="20" fill="#8d9bb0" font-size="16">vandaag</text>' + out;
+  if (mn < 0) out += '<line x1="0" x2="1000" y1="' + y(0) + '" y2="' + y(0) + '" stroke="#8d9bb0" stroke-width="1"/>';
+  $('chart').innerHTML = '<svg viewBox="0 0 1000 390" preserveAspectRatio="none">' + out + '</svg>';
+
+  var r = rows[cur];
+  $('now').textContent = eur(r.p);
+  $('slot').textContent = 'per kWh, ' + hm(r.t) + '–' + hm(r.t + step);
+  var fut = rows.slice(cur), fl = fut[0], fh = fut[0];
+  fut.forEach(function(x){ if (x.p < fl.p) fl = x; if (x.p > fh.p) fh = x; });
+  $('lo').textContent = eur(fl.p) + ' om ' + hm(fl.t);
+  $('hi').textContent = eur(fh.p) + ' om ' + hm(fh.t);
+}
+
+async function go(){
+  try{ await load(); $('err').hidden = true; draw(); }
+  catch(e){ $('err').textContent = 'Prijzen ophalen mislukt (' + e.message + '). Nieuwe poging volgt.'; $('err').hidden = false; setTimeout(go, 6e4); }
+}
+go();
+setInterval(go, 6e5);
+setInterval(draw, 3e4);
+</script>
+</body>
+</html>
