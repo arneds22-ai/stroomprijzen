@@ -36,7 +36,7 @@ footer{color:var(--dim);font-size:13px;padding-top:2px}
 <script>
 // Formule TotalEnergies myDynamic, Fluvius Midden-Vlaanderen: marktprijs(€/kWh) * A + B
 // Zelfde als in Homey: Basisprijs * 1,0929 + 0,1460. Andere netbeheerder? Pas B aan.
-var A = 1.0929, B = 0.1460, Z = 'Europe/Brussels';
+var A = 1.0929, B = 0.0195, Z = 'Europe/Brussels';
 var rows = [];
 function $(id){ return document.getElementById(id); }
 function hm(t){ return new Date(t).toLocaleTimeString('nl-BE',{timeZone:Z,hour:'2-digit',minute:'2-digit',hour12:false}); }
